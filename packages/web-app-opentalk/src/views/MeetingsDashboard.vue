@@ -73,7 +73,7 @@ const { showMessage, showErrorMessage } = useMessages()
 const { dispatchModal } = useModals()
 const userStore = useUserStore()
 const api = useOpenTalkApi()
-const { frontendUrl, roomUrl } = useOpenTalkConfig()
+const { dashboardUrl, roomUrl } = useOpenTalkConfig()
 const { activeCall, leave } = useActiveCall()
 const { isStarting, openMeeting, startMeeting } = useStartMeeting()
 
@@ -112,7 +112,7 @@ function startNow() {
 }
 
 function openScheduler() {
-  window.open(`${unref(frontendUrl)}/dashboard`, '_blank', 'noopener')
+  window.open(dashboardUrl(), '_blank', 'noopener')
 }
 
 async function copyLink(event: OpenTalkEvent) {

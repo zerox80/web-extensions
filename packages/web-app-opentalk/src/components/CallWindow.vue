@@ -56,7 +56,7 @@
     <iframe
       ref="frame"
       key="opentalk-call"
-      :src="userRoomUrl(activeCall.roomId)"
+      :src="frameUrl"
       :title="$gettext('Meeting %{title}', { title: activeCall.title })"
       :allow="permissions"
       allowfullscreen
@@ -72,7 +72,7 @@
 
 <script setup lang="ts">
 import { useRouter } from '@opencloud-eu/web-pkg'
-import { computed, onBeforeUnmount, onMounted, ref, unref, useTemplateRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, unref, useTemplateRef, watch } from 'vue'
 import { useActiveCall } from '../composables/useActiveCall'
 import { useOpenTalkConfig } from '../composables/useOpenTalkConfig'
 import { dashboardRouteName, roomRouteName } from '../composables/useStartMeeting'
@@ -98,6 +98,16 @@ const router = useRouter()
 const { activeCall, dockRect, isDocked, leave } = useActiveCall()
 const { frontendUrl, userRoomUrl } = useOpenTalkConfig()
 const frame = useTemplateRef<HTMLIFrameElement>('frame')
+
+// set once per meeting: a change of the OpenCloud language must not reload the call
+const frameUrl = ref<string>()
+watch(
+  () => unref(activeCall)?.roomId,
+  (roomId) => {
+    frameUrl.value = roomId ? userRoomUrl(roomId) : undefined
+  },
+  { immediate: true }
+)
 
 // position of the floating window, from the bottom right corner of the viewport
 const offset = ref({ right: MARGIN, bottom: MARGIN })

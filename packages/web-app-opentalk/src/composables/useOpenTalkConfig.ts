@@ -1,5 +1,6 @@
 import { useConfigStore } from '@opencloud-eu/web-pkg'
 import { computed, ref, unref } from 'vue'
+import { useGettext } from 'vue3-gettext'
 import { OpenTalkConfig, OpenTalkConfigSchema } from '../types'
 
 const config = ref<OpenTalkConfig>(OpenTalkConfigSchema.parse({}))
@@ -30,8 +31,14 @@ export function deriveApiUrl(serverUrl: string) {
   return deriveUrl(serverUrl, 'talk-controller')
 }
 
+/** The OpenCloud language as the OpenTalk frontend takes it, e.g. pt_BR becomes pt-BR. */
+export function frontendLanguage(language: string) {
+  return language.replace(/_/g, '-')
+}
+
 export function useOpenTalkConfig() {
   const configStore = useConfigStore()
+  const gettext = useGettext()
 
   const frontendUrl = computed(() => {
     const configured = unref(config).frontendUrl
@@ -52,8 +59,18 @@ export function useOpenTalkConfig() {
    * session at the shared identity provider instead of offering the guest lobby.
    */
   function userRoomUrl(roomId: string) {
-    return `${roomUrl(roomId)}?sign_in=auto`
+    return `${roomUrl(roomId)}?sign_in=auto&${languageParam()}`
   }
 
-  return { config, frontendUrl, apiUrl, roomUrl, userRoomUrl }
+  /** The OpenTalk dashboard, in the language of OpenCloud. */
+  function dashboardUrl() {
+    return `${unref(frontendUrl)}/dashboard?${languageParam()}`
+  }
+
+  /** Tells the OpenTalk frontend to use the language of OpenCloud. */
+  function languageParam() {
+    return new URLSearchParams({ lng: frontendLanguage(gettext.current) }).toString()
+  }
+
+  return { config, frontendUrl, apiUrl, roomUrl, userRoomUrl, dashboardUrl }
 }

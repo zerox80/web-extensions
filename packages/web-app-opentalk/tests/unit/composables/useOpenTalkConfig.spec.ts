@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { deriveApiUrl, deriveFrontendUrl } from '../../../src/composables/useOpenTalkConfig'
+import {
+  deriveApiUrl,
+  deriveFrontendUrl,
+  frontendLanguage
+} from '../../../src/composables/useOpenTalkConfig'
 
 describe('useOpenTalkConfig', () => {
   it('derives the frontend from the server URL', () => {
@@ -16,5 +20,10 @@ describe('useOpenTalkConfig', () => {
       'https://talk-controller.opencloud.test:4443'
     )
     expect(deriveApiUrl('https://example.com')).toBe('https://talk-controller.example.com')
+  })
+
+  it('passes the OpenCloud language in the form of the OpenTalk frontend', () => {
+    expect(frontendLanguage('de')).toBe('de')
+    expect(frontendLanguage('pt_BR')).toBe('pt-BR')
   })
 })
