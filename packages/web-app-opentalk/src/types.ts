@@ -7,8 +7,11 @@ export const OpenTalkConfigSchema = z.object({
    * https://cloud.example.com.
    */
   frontendUrl: z.url().optional(),
-  /** Path under the server URL where the OpenTalk controller API is proxied. */
-  apiPath: z.string().default('/opentalk-api'),
+  /**
+   * URL of the OpenTalk controller, whose API the app calls. Defaults to the server URL with its
+   * first host label replaced by `talk-controller`, e.g. https://talk-controller.example.com.
+   */
+  apiUrl: z.url().optional(),
   /** Create a shared OpenCloud folder for every meeting started from a file or folder. */
   sharedFolderForResources: z.boolean().default(true)
 })

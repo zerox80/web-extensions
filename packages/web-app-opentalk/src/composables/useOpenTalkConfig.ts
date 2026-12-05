@@ -1,4 +1,3 @@
-import { urlJoin } from '@opencloud-eu/web-client'
 import { useConfigStore } from '@opencloud-eu/web-pkg'
 import { computed, ref, unref } from 'vue'
 import { OpenTalkConfig, OpenTalkConfigSchema } from '../types'
@@ -10,14 +9,25 @@ export function setOpenTalkConfig(applicationConfig: unknown) {
 }
 
 /**
- * The OpenTalk frontend next to the given server: the first host label is replaced by `talk`, the
- * port is kept. https://cloud.example.com:8443 becomes https://talk.example.com:8443.
+ * A host next to the given server: the first host label is replaced by `label`, the port is kept.
+ * With `talk`, https://cloud.example.com:8443 becomes https://talk.example.com:8443.
  */
-export function deriveFrontendUrl(serverUrl: string) {
+function deriveUrl(serverUrl: string, label: string) {
   const url = new URL(serverUrl)
   const labels = url.hostname.split('.')
-  url.hostname = labels.length > 2 ? ['talk', ...labels.slice(1)].join('.') : `talk.${url.hostname}`
+  url.hostname =
+    labels.length > 2 ? [label, ...labels.slice(1)].join('.') : `${label}.${url.hostname}`
   return url.origin
+}
+
+/** The OpenTalk frontend next to the given server, e.g. https://talk.example.com. */
+export function deriveFrontendUrl(serverUrl: string) {
+  return deriveUrl(serverUrl, 'talk')
+}
+
+/** The OpenTalk controller next to the given server, e.g. https://talk-controller.example.com. */
+export function deriveApiUrl(serverUrl: string) {
+  return deriveUrl(serverUrl, 'talk-controller')
 }
 
 export function useOpenTalkConfig() {
@@ -27,7 +37,10 @@ export function useOpenTalkConfig() {
     const configured = unref(config).frontendUrl
     return (configured ?? deriveFrontendUrl(configStore.serverUrl)).replace(/\/+$/, '')
   })
-  const apiUrl = computed(() => urlJoin(configStore.serverUrl, unref(config).apiPath))
+  const apiUrl = computed(() => {
+    const configured = unref(config).apiUrl
+    return (configured ?? deriveApiUrl(configStore.serverUrl)).replace(/\/+$/, '')
+  })
 
   /** Link to a meeting that anybody may get, guests included. */
   function roomUrl(roomId: string) {
