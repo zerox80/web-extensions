@@ -65,6 +65,42 @@
         <oc-icon name="video-add" fill-type="line" size="small" />
         <span class="ext:max-sm:hidden" v-text="$gettext('Start meeting')" />
       </oc-button>
+      <template v-if="conversation.kind !== 'channel'">
+        <oc-button
+          id="chat-more"
+          v-oc-tooltip="$gettext('More')"
+          appearance="raw"
+          class="ext:p-1.5 ext:text-role-on-surface-variant"
+          :aria-label="$gettext('More actions for this chat')"
+          data-testid="chat-more"
+        >
+          <oc-icon name="more-2" fill-type="line" />
+        </oc-button>
+        <oc-drop
+          drop-id="chat-more-drop"
+          toggle="#chat-more"
+          mode="click"
+          position="bottom-end"
+          padding-size="small"
+          :title="conversation.name"
+          close-on-click
+        >
+          <oc-list>
+            <li v-for="action in actions" :key="action.id">
+              <oc-button
+                appearance="raw"
+                justify-content="left"
+                class="ext:w-full ext:p-2 ext:hover:bg-role-surface-container-highest"
+                :data-testid="`chat-${action.id}`"
+                @click="action.run"
+              >
+                <oc-icon :name="action.icon" fill-type="line" size="medium" />
+                <span v-text="action.label" />
+              </oc-button>
+            </li>
+          </oc-list>
+        </oc-drop>
+      </template>
     </header>
 
     <message-list
@@ -101,11 +137,20 @@
 </template>
 
 <script setup lang="ts">
-import { useMessages } from '@opencloud-eu/web-pkg'
+import { useMessages, useModals } from '@opencloud-eu/web-pkg'
 import { computed, ref, unref, watch } from 'vue'
 import { useGettext } from 'vue3-gettext'
 import { chatState } from '../chat/client'
-import { loadOlder, markRead, resend, sendMessage, sendTyping, toggleReaction } from '../chat/store'
+import {
+  closeChat,
+  deleteChat,
+  loadOlder,
+  markRead,
+  resend,
+  sendMessage,
+  sendTyping,
+  toggleReaction
+} from '../chat/store'
 import { folderOf } from '../chat/teams'
 import { ChatMessage, Conversation, MEETING_FIELD, Team } from '../chat/types'
 import { useMeetings } from '../composables/useMeetings'
@@ -134,7 +179,8 @@ const {
 const emit = defineEmits<{ (e: 'back'): void }>()
 
 const { $gettext, $ngettext } = useGettext()
-const { showErrorMessage } = useMessages()
+const { showMessage, showErrorMessage } = useMessages()
+const { dispatchModal } = useModals()
 const meetings = useMeetings()
 const replyTo = ref<ChatMessage>()
 
@@ -176,6 +222,63 @@ async function send(text: string) {
     // the message stays in the chat as "not sent"
     console.error(error)
   }
+}
+
+// What the user can do with a chat of their own. A channel belongs to its team.
+const actions = computed(() => [
+  { id: 'close', icon: 'inbox-archive', label: $gettext('Close chat'), run: close },
+  conversation.kind === 'group'
+    ? { id: 'delete', icon: 'logout-box-r', label: $gettext('Leave group'), run: askToDelete }
+    : { id: 'delete', icon: 'delete-bin-5', label: $gettext('Delete chat'), run: askToDelete }
+])
+
+async function close() {
+  try {
+    await closeChat(conversation.id)
+    showMessage({
+      title: $gettext('Chat closed'),
+      desc: $gettext('It is back in your list as soon as somebody writes in it.')
+    })
+  } catch (error) {
+    console.error(error)
+    showErrorMessage({ title: $gettext('Failed to close the chat'), errors: [error as Error] })
+  }
+}
+
+function askToDelete() {
+  const { id, kind, name } = conversation
+  const isGroup = kind === 'group'
+  dispatchModal({
+    title: isGroup
+      ? $gettext('Leave “%{name}”?', { name })
+      : $gettext('Delete the chat with %{name}?', { name }),
+    message: isGroup
+      ? $gettext(
+          'The group chat and its messages are removed for you, and you get no more messages from it. The other members keep the chat.'
+        )
+      : $gettext(
+          'The messages of this chat are removed for you, in every browser you use. %{name} keeps them. This cannot be undone.',
+          { name }
+        ),
+    confirmText: isGroup ? $gettext('Leave') : $gettext('Delete'),
+    showCancelAction: true,
+    onConfirm: async () => {
+      try {
+        await deleteChat(id)
+        showMessage({
+          title: isGroup ? $gettext('You left the group chat') : $gettext('Chat deleted')
+        })
+      } catch (error) {
+        console.error(error)
+        showErrorMessage({
+          title: isGroup
+            ? $gettext('Failed to leave the group chat')
+            : $gettext('Failed to delete the chat'),
+          errors: [error as Error]
+        })
+      }
+    }
+  })
 }
 
 async function startMeeting() {

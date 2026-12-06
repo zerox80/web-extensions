@@ -18,7 +18,25 @@ export interface Conversation {
   preview: string
   lastActivity: number
   presence?: Presence
+  /**
+   * The user has put the chat away, so it is not in the list. `closed`: until somebody writes in it
+   * again. `deleted`: the same, and nothing of it is left for the user.
+   */
+  hidden?: 'closed' | 'deleted'
 }
+
+/**
+ * What the user has put away of a chat, kept with their account on the chat server (as account data
+ * of the room), so it holds in every browser. Both are times the chat server gave to messages.
+ * Nobody else sees this, and the other people in the chat keep everything.
+ */
+export interface PutAway {
+  /** the chat is out of the list until a message arrives that is newer than this */
+  closed?: number
+  /** the messages up to this time are gone for the user */
+  deleted?: number
+}
+export const PUT_AWAY_FIELD = 'eu.opencloud.chat.put_away'
 
 /**
  * A team is a Space of OpenCloud: the members of the Space are in the team, and the Space is its

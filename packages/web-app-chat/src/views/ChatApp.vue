@@ -36,8 +36,10 @@
         :class="active ? onlyWide : 'ext:flex'"
         :chats="chatData.chats"
         :teams="chatData.teams"
+        :closed="closed"
         :active-id="chatData.activeId"
         @select="open"
+        @reopen="reopen"
         @new-chat="showNewChat = true"
         @add-channel="channelTeam = $event"
       />
@@ -83,11 +85,17 @@
 </template>
 
 <script setup lang="ts">
-import { useRouter } from '@opencloud-eu/web-pkg'
+import { useMessages, useRouter } from '@opencloud-eu/web-pkg'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useGettext } from 'vue3-gettext'
 import { chatState, startChat } from '../chat/client'
-import { chatData, findConversation, openConversation, setStoreTexts } from '../chat/store'
+import {
+  chatData,
+  findConversation,
+  openConversation,
+  reopenChat,
+  setStoreTexts
+} from '../chat/store'
 import ConversationList from '../components/ConversationList.vue'
 import ConversationView from '../components/ConversationView.vue'
 import { Team } from '../chat/types'
@@ -103,6 +111,7 @@ const { conversationId = '' } = defineProps<{
 
 const { $gettext } = useGettext()
 const router = useRouter()
+const { showErrorMessage } = useMessages()
 const access = useChatAccess()
 const showNewChat = ref(false)
 // On a small screen the list and the open chat take turns. The one that is out of sight must not
@@ -124,6 +133,8 @@ const active = computed(() =>
   chatData.activeId && chatState.revision >= 0 ? findConversation(chatData.activeId) : undefined
 )
 const team = computed(() => chatData.teams.find(({ id }) => id === active.value?.teamId))
+// a chat the user has deleted is not listed anywhere: it starts again with "New chat"
+const closed = computed(() => chatData.hidden.filter((chat) => chat.hidden === 'closed'))
 
 function start(takeOver = false) {
   void startChat(access, takeOver)
@@ -131,6 +142,16 @@ function start(takeOver = false) {
 
 function open(id: string) {
   void router.push({ name: 'chat', params: { conversationId: id || undefined } })
+}
+
+async function reopen(id: string) {
+  try {
+    await reopenChat(id)
+    open(id)
+  } catch (error) {
+    console.error(error)
+    showErrorMessage({ title: $gettext('Failed to open the chat'), errors: [error as Error] })
+  }
 }
 
 function started(id: string) {
@@ -142,19 +163,34 @@ function started(id: string) {
 // The address of the page says which chat is open. A chat that was just started appears a moment
 // later, so this also runs whenever the list of chats changes.
 watch(
-  () => [conversationId, chatState.status, chatData.chats.length, chatData.teams.length] as const,
+  () =>
+    [
+      conversationId,
+      chatState.status,
+      chatData.chats.length,
+      chatData.teams.length,
+      chatData.hidden.length
+    ] as const,
   ([id, status]) => {
-    if (status === 'ready') {
-      openConversation(id)
+    if (status !== 'ready') {
+      return
     }
+    // the address of a chat the user has closed or deleted, from the history of the browser
+    if (id && chatData.hidden.some((chat) => chat.id === id)) {
+      void router.replace({ name: 'chat' })
+      return
+    }
+    openConversation(id)
   },
   { immediate: true }
 )
 
-// A chat can go away while it is open: the channel of a team whose Space the user has left.
+// A chat can go away while it is open: the user closes or deletes it, or leaves the Space of the
+// team that a channel belongs to.
 watch(active, (now, before) => {
   if (before && !now && before.id === conversationId) {
-    open('')
+    // not a step in the history of the browser: going back must not lead to the chat that is gone
+    void router.replace({ name: 'chat' })
   }
 })
 

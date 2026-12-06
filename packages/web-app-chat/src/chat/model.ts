@@ -1,4 +1,5 @@
 import {
+  Direction,
   EventStatus,
   EventType,
   KnownMembership,
@@ -16,6 +17,8 @@ import {
   GENERAL_FIELD,
   MEETING_FIELD,
   Presence,
+  PUT_AWAY_FIELD,
+  PutAway,
   Reaction,
   SharedFile,
   SharedMeeting,
@@ -49,6 +52,20 @@ function directPeers(client: MatrixClient) {
     }
   }
   return peers
+}
+
+/** What the user has closed or deleted of a chat. */
+export function putAwayOf(room: Room): PutAway {
+  const content = room.getAccountData(PUT_AWAY_FIELD)?.getContent() ?? {}
+  return {
+    closed: typeof content.closed === 'number' ? content.closed : undefined,
+    deleted: typeof content.deleted === 'number' ? content.deleted : undefined
+  }
+}
+
+/** Whether the user has deleted the chat since this was written. */
+function isDeleted(event: MatrixEvent, { deleted }: PutAway) {
+  return deleted !== undefined && event.getTs() <= deleted
 }
 
 function isEdit(event: MatrixEvent) {
@@ -93,21 +110,31 @@ function senderName(room: Room, event: MatrixEvent) {
   return room.getMember(sender)?.name || event.sender?.name || sender
 }
 
-function previewOf(client: MatrixClient, room: Room, isDirect: boolean, locked: string) {
+function previewOf(
+  client: MatrixClient,
+  room: Room,
+  isDirect: boolean,
+  locked: string,
+  away: PutAway
+) {
   const events = room.getLiveTimeline().getEvents()
   for (let i = events.length - 1; i >= 0; i--) {
     const event = events[i]
     if (!isShownMessage(event)) {
       continue
     }
+    if (isDeleted(event, away)) {
+      break
+    }
     const text = isLocked(event) ? locked : textOf(event).split('\n')[0]
     const mine = event.getSender() === client.getUserId()
     return {
       text: isDirect || mine ? text : `${senderName(room, event).split(' ')[0]}: ${text}`,
-      time: event.getTs()
+      time: event.getTs(),
+      hasMessage: true
     }
   }
-  return { text: '', time: room.getLastActiveTimestamp() }
+  return { text: '', time: room.getLastActiveTimestamp(), hasMessage: false }
 }
 
 export interface ModelTexts {
@@ -124,7 +151,8 @@ function spaceIdOf(room: Room) {
 }
 
 /**
- * Everything the user takes part in: the chats, and the teams with their channels.
+ * Everything the user takes part in: the chats, and the teams with their channels. `hidden` has the
+ * chats the user has closed or deleted; a message that is newer brings them back to `chats`.
  *
  * @param rights whether the user may add channels, by the id of the team
  */
@@ -166,6 +194,7 @@ export function listConversations(
   }
 
   const chats: Conversation[] = []
+  const hidden: Conversation[] = []
   for (const room of rooms.filter((room) => !room.isSpaceRoom())) {
     const teamId = teamOf.get(room.roomId)
     // a channel whose team has not arrived yet, or is not the user's anymore
@@ -181,7 +210,10 @@ export function listConversations(
         room.getDMInviter() ??
         (isPair ? room.guessDMUserId() : undefined))
     const isDirect = Boolean(peerId) && peerId !== client.getUserId()
-    const { text, time } = previewOf(client, room, isDirect, texts.locked)
+    // the channels of a team come and go with the Space, nobody puts them away
+    const away = teamId ? {} : putAwayOf(room)
+    const { text, time, hasMessage } = previewOf(client, room, isDirect, texts.locked, away)
+    const isClosed = away.closed !== undefined && (!hasMessage || time <= away.closed)
     const conversation: Conversation = {
       id: room.roomId,
       kind: teamId ? 'channel' : isDirect ? 'direct' : 'group',
@@ -200,17 +232,21 @@ export function listConversations(
     const team = teams.find(({ id }) => id === teamId)
     if (team) {
       team.channels.push(conversation)
+    } else if (isClosed) {
+      conversation.hidden = away.deleted !== undefined && !hasMessage ? 'deleted' : 'closed'
+      hidden.push(conversation)
     } else {
       chats.push(conversation)
     }
   }
   chats.sort((a, b) => b.lastActivity - a.lastActivity)
+  hidden.sort((a, b) => b.lastActivity - a.lastActivity)
   teams.sort((a, b) => a.name.localeCompare(b.name))
   const rank = (channel: Conversation) => (general.has(channel.id) ? 0 : 1)
   teams.forEach((team) =>
     team.channels.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name))
   )
-  return { chats, teams }
+  return { chats, hidden, teams }
 }
 
 function reactionsOf(client: MatrixClient, room: Room, event: MatrixEvent): Reaction[] {
@@ -237,13 +273,19 @@ function stateOf(event: MatrixEvent): ChatMessage['state'] {
   return event.status && event.status !== EventStatus.SENT ? 'sending' : 'sent'
 }
 
-function toMessage(client: MatrixClient, room: Room, event: MatrixEvent): ChatMessage {
+function toMessage(
+  client: MatrixClient,
+  room: Room,
+  event: MatrixEvent,
+  away: PutAway
+): ChatMessage {
   const content = event.getContent()
   const me = client.getUserId() ?? ''
   const mentioned: string[] = Array.isArray(content['m.mentions']?.user_ids)
     ? content['m.mentions'].user_ids
     : []
-  const replied = event.replyEventId ? room.findEventById(event.replyEventId) : undefined
+  const answered = event.replyEventId ? room.findEventById(event.replyEventId) : undefined
+  const replied = answered && !isDeleted(answered, away) ? answered : undefined
   const meeting = content[MEETING_FIELD] as SharedMeeting | undefined
   const files = content[FILES_FIELD] as SharedFile[] | undefined
   return {
@@ -282,9 +324,13 @@ export function listMessages(
 ) {
   const messages: ChatMessage[] = []
   const creator = room.getCreator()
+  const away = putAwayOf(room)
   for (const event of room.getLiveTimeline().getEvents()) {
+    if (isDeleted(event, away)) {
+      continue
+    }
     if (isShownMessage(event)) {
-      messages.push(toMessage(client, room, event))
+      messages.push(toMessage(client, room, event, away))
       continue
     }
     if (!withNotices || event.getType() !== EventType.RoomMember) {
@@ -321,4 +367,25 @@ export function listMessages(
     })
   }
   return messages
+}
+
+/** Whether the chat has messages from before the ones that are loaded, which the user may see. */
+export function hasOlderMessages(room: Room) {
+  const timeline = room.getLiveTimeline()
+  const oldest = timeline.getEvents().at(0)
+  if (oldest && isDeleted(oldest, putAwayOf(room))) {
+    return false
+  }
+  return Boolean(timeline.getPaginationToken(Direction.Backward))
+}
+
+/**
+ * The time of the newest thing in the chat. What the user closes or deletes is everything up to
+ * this time, so a message that arrives a moment later is not lost.
+ */
+export function latestTime(room: Room) {
+  const events = room.getLiveTimeline().getEvents()
+  return events.length
+    ? events.reduce((time, event) => Math.max(time, event.getTs()), 0)
+    : Date.now()
 }

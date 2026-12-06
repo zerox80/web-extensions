@@ -1,13 +1,14 @@
 import {
   ClientEvent,
-  Direction,
   EventType,
   KnownMembership,
   MatrixClient,
+  MatrixEvent,
   MatrixEventEvent,
   MsgType,
   Preset,
   RelationType,
+  Room,
   RoomEvent,
   RoomMemberEvent,
   RoomStateEvent,
@@ -16,8 +17,16 @@ import {
 import { reactive } from 'vue'
 import { ChatUser } from './bridge'
 import { chatClient, onChatClient } from './client'
-import { listConversations, listMessages, MembershipChange, ModelTexts } from './model'
-import { ChatMessage, Conversation, Team } from './types'
+import {
+  hasOlderMessages,
+  latestTime,
+  listConversations,
+  listMessages,
+  MembershipChange,
+  ModelTexts,
+  putAwayOf
+} from './model'
+import { ChatMessage, Conversation, PUT_AWAY_FIELD, PutAway, Team } from './types'
 
 export interface StoreTexts extends ModelTexts {
   notice: (change: MembershipChange, name: string) => string
@@ -25,6 +34,8 @@ export interface StoreTexts extends ModelTexts {
 
 export const chatData = reactive({
   chats: [] as Conversation[],
+  /** the chats the user has closed or deleted, which are not in the list */
+  hidden: [] as Conversation[],
   teams: [] as Team[],
   /** whether the user may add channels, by the id of the team; the chat bridge tells, see teams.ts */
   rights: {} as Record<string, boolean>,
@@ -91,8 +102,9 @@ function refresh() {
     return
   }
   acceptInvitations(client)
-  const { chats, teams } = listConversations(client, texts, chatData.rights)
+  const { chats, hidden, teams } = listConversations(client, texts, chatData.rights)
   chatData.chats = chats
+  chatData.hidden = hidden
   chatData.teams = teams
 
   const room = chatData.activeId ? client.getRoom(chatData.activeId) : null
@@ -102,7 +114,7 @@ function refresh() {
     return
   }
   chatData.messages = listMessages(client, room, texts.notice, hasNotices(room.roomId))
-  chatData.hasOlder = Boolean(room.getLiveTimeline().getPaginationToken(Direction.Backward))
+  chatData.hasOlder = hasOlderMessages(room)
   chatData.typing = room.currentState
     .getMembers()
     .filter((member) => member.typing && member.userId !== client.getUserId())
@@ -129,6 +141,7 @@ onChatClient((client: MatrixClient) => {
     RoomEvent.Timeline,
     RoomEvent.TimelineReset,
     RoomEvent.Name,
+    RoomEvent.AccountData,
     RoomEvent.Receipt,
     RoomEvent.MyMembership,
     RoomEvent.LocalEchoUpdated,
@@ -168,11 +181,9 @@ export function openConversation(id: string) {
   refresh()
 }
 
-export async function markRead() {
-  const client = chatClient()
-  const room = client?.getRoom(chatData.activeId)
-  const last = room?.getLiveTimeline().getEvents().at(-1)
-  if (!client || !room || !last || last.status) {
+async function markRoomRead(client: MatrixClient, room: Room) {
+  const last = room.getLiveTimeline().getEvents().at(-1)
+  if (!last || last.status) {
     return
   }
   if (
@@ -180,6 +191,14 @@ export async function markRead() {
     room.getEventReadUpTo(client.getUserId() ?? '') !== last.getId()
   ) {
     await client.sendReadReceipt(last).catch(ignore)
+  }
+}
+
+export async function markRead() {
+  const client = chatClient()
+  const room = client?.getRoom(chatData.activeId)
+  if (client && room) {
+    await markRoomRead(client, room)
   }
 }
 
@@ -283,10 +302,13 @@ export async function startDirectChat(user: ChatUser) {
   if (!client) {
     throw new Error('chat is not ready')
   }
-  const existing = chatData.chats.find(
+  const existing = [...chatData.chats, ...chatData.hidden].find(
     (chat) => chat.kind === 'direct' && chat.peerId === user.userId
   )
   if (existing) {
+    if (existing.hidden) {
+      await reopenChat(existing.id)
+    }
     return existing.id
   }
   const { room_id: roomId } = await client.createRoom({
@@ -314,4 +336,68 @@ export async function startGroupChat(users: ChatUser[], name: string) {
     power_level_content_override: { events: { [EventType.RoomName]: 0, [EventType.RoomTopic]: 0 } }
   })
   return roomId
+}
+
+function chatRoom(id: string) {
+  const client = chatClient()
+  const room = client?.getRoom(id)
+  if (!client || !room) {
+    throw new Error('chat is not ready')
+  }
+  return { client, room }
+}
+
+// The chat server keeps what the user has put away, and tells every browser of the user. The list
+// follows what the server says, so this waits a moment until it has said it to this browser too.
+async function putAway(client: MatrixClient, room: Room, away: PutAway) {
+  let arrived = ignore
+  const echo = new Promise<void>((resolve) => (arrived = resolve))
+  const onData = (event: MatrixEvent) => event.getType() === PUT_AWAY_FIELD && arrived()
+  const patience = setTimeout(arrived, 5000)
+  room.on(RoomEvent.AccountData, onData)
+  try {
+    // without the fields that are not set
+    const content = JSON.parse(JSON.stringify(away))
+    await client.setRoomAccountData(room.roomId, PUT_AWAY_FIELD as never, content as never)
+    await echo
+  } finally {
+    clearTimeout(patience)
+    room.off(RoomEvent.AccountData, onData)
+    refresh()
+  }
+}
+
+/** Takes a chat out of the list until somebody writes in it again. Nobody else notices. */
+export async function closeChat(id: string) {
+  const { client, room } = chatRoom(id)
+  await markRoomRead(client, room)
+  await putAway(client, room, { ...putAwayOf(room), closed: latestTime(room) })
+}
+
+/** Puts a chat the user has closed back into the list. */
+export async function reopenChat(id: string) {
+  const { client, room } = chatRoom(id)
+  await putAway(client, room, { deleted: putAwayOf(room).deleted })
+}
+
+/**
+ * Removes a chat for the user; the other people keep it.
+ *
+ * The user leaves a group chat. A chat with one person stays theirs, without its messages so far:
+ * if they left it, the other person would write into a chat that nobody reads. When that person
+ * writes again, the chat is back with the new message only.
+ */
+export async function deleteChat(id: string) {
+  const { client, room } = chatRoom(id)
+  const chat = [...chatData.chats, ...chatData.hidden].find((chat) => chat.id === id)
+  if (chat?.kind === 'group') {
+    await client.leave(id)
+    // the chat server then drops it from the user's account
+    await client.forget(id, true).catch(ignore)
+    refresh()
+    return
+  }
+  const time = latestTime(room)
+  await markRoomRead(client, room)
+  await putAway(client, room, { closed: time, deleted: time })
 }

@@ -52,7 +52,7 @@
         </li>
       </ul>
       <p
-        v-if="!shownChats.length"
+        v-if="!shownChats.length && (filter !== 'all' || !closed.length)"
         class="ext:px-2 ext:py-3 ext:text-sm ext:text-role-on-surface-variant"
         v-text="
           filter === 'all'
@@ -60,6 +60,37 @@
             : $gettext('Nothing here.')
         "
       />
+      <template v-if="closed.length && filter === 'all'">
+        <button
+          type="button"
+          class="ext:mt-1 ext:flex ext:min-h-8 ext:w-full ext:cursor-pointer ext:items-center ext:gap-2 ext:rounded-xl ext:px-2 ext:text-left ext:text-sm ext:text-role-on-surface-variant ext:hover:bg-role-surface-container-highest"
+          :aria-expanded="showClosed"
+          data-testid="chat-closed-toggle"
+          @click="showClosed = !showClosed"
+        >
+          <oc-icon
+            name="arrow-down-s"
+            fill-type="line"
+            size="small"
+            class="ext:transition-transform"
+            :class="{ 'ext:-rotate-90': !showClosed }"
+          />
+          <span v-text="$gettext('Closed chats (%{n})', { n: String(closed.length) })" />
+        </button>
+        <ul
+          v-show="showClosed"
+          class="ext:m-0 ext:list-none ext:p-0 ext:opacity-75"
+          data-testid="chat-closed"
+        >
+          <li v-for="chat in closed" :key="chat.id">
+            <conversation-row
+              v-oc-tooltip="$gettext('Put back into your chats')"
+              :conversation="chat"
+              @select="emit('reopen', $event)"
+            />
+          </li>
+        </ul>
+      </template>
 
       <template v-if="shownTeams.length || filter === 'all'">
         <h2 :class="sectionClass" v-text="$gettext('Teams')" />
@@ -146,14 +177,18 @@ type Filter = 'all' | 'unread' | 'mentions'
 const {
   chats,
   teams,
+  closed = [],
   activeId = ''
 } = defineProps<{
   chats: Conversation[]
   teams: Team[]
+  /** the chats the user has closed, which come back when somebody writes in them */
+  closed?: Conversation[]
   activeId?: string
 }>()
 const emit = defineEmits<{
   (e: 'select', id: string): void
+  (e: 'reopen', id: string): void
   (e: 'newChat'): void
   (e: 'addChannel', team: Team): void
 }>()
@@ -161,6 +196,7 @@ const emit = defineEmits<{
 const { $gettext } = useGettext()
 const filter = ref<Filter>('all')
 const collapsed = reactive(new Set<string>())
+const showClosed = ref(false)
 const sectionClass =
   'ext:m-0 ext:px-2 ext:pt-3.5 ext:pb-1 ext:text-xs ext:font-bold ext:uppercase ext:tracking-wide ext:text-role-on-surface-variant'
 
