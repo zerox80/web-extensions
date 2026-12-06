@@ -1,0 +1,202 @@
+import type { MatrixClient } from 'matrix-js-sdk'
+import { reactive } from 'vue'
+import { BridgeAccess, callBridge, ChatSession } from './bridge'
+import { decodeKey, setUpEncryption } from './encryption'
+
+/**
+ * - `starting`: signing in and loading the chats
+ * - `ready`: the chats are loaded and stay up to date
+ * - `elsewhere`: the chat runs in another tab of this browser
+ * - `failed`: the chat server cannot be reached
+ */
+export type ChatStatus = 'idle' | 'starting' | 'ready' | 'elsewhere' | 'failed'
+
+export const chatState = reactive({
+  status: 'idle' as ChatStatus,
+  userId: '',
+  name: '',
+  /** counts up whenever something in the chats changed */
+  revision: 0
+})
+
+let client: MatrixClient | undefined
+let run = 0
+let releaseTab: (() => void) | undefined
+let listeners: ((client: MatrixClient) => void)[] = []
+
+/** The connection to the chat server while the status is `ready`. */
+export function chatClient() {
+  return client
+}
+
+/** Calls back with every new connection to the chat server, so that listeners can be attached. */
+export function onChatClient(listener: (client: MatrixClient) => void) {
+  listeners.push(listener)
+  if (client) {
+    listener(client)
+  }
+}
+
+// Tabs of one browser share the store of the encryption keys, which only one of them may use at a
+// time. So one tab runs the chat, and another one can take it over.
+const tabs =
+  typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel('opencloud-chat')
+tabs?.addEventListener('message', ({ data }) => {
+  if (data?.type === 'takeover' && data.userId === chatState.userId && releaseTab) {
+    stopChat('elsewhere')
+  }
+})
+
+function claimTab(userId: string, wait: boolean) {
+  return new Promise<(() => void) | undefined>((resolve) => {
+    if (!navigator.locks) {
+      resolve(() => undefined)
+      return
+    }
+    void navigator.locks.request(
+      `opencloud-chat:${userId}`,
+      wait ? {} : { ifAvailable: true },
+      (lock) => {
+        if (!lock) {
+          resolve(undefined)
+          return
+        }
+        return new Promise<void>((release) => resolve(release))
+      }
+    )
+  })
+}
+
+function deviceName() {
+  const browser = /(Firefox|Edg|Chrome|Safari)\//.exec(navigator.userAgent)?.[1] ?? 'Browser'
+  return `OpenCloud Web (${browser === 'Edg' ? 'Edge' : browser})`
+}
+
+async function signIn(session: ChatSession) {
+  const deviceKey = `opencloud-chat:device:${session.userId}`
+  const response = await fetch(new URL('_matrix/client/v3/login', session.homeserver), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      type: 'org.matrix.login.jwt',
+      token: session.loginToken,
+      // the same device every time, so that this browser keeps its keys
+      device_id: localStorage.getItem(deviceKey) ?? undefined,
+      initial_device_display_name: deviceName()
+    })
+  })
+  if (!response.ok) {
+    throw new Error(`Chat sign-in failed with status ${response.status}`)
+  }
+  const { access_token: accessToken, device_id: deviceId } = (await response.json()) as {
+    access_token: string
+    device_id: string
+  }
+  localStorage.setItem(deviceKey, deviceId)
+  return { accessToken, deviceId }
+}
+
+/**
+ * Signs the OpenCloud user in at the chat server and keeps the chats up to date, without asking
+ * the user anything.
+ *
+ * @param takeOver stop the chat in the other tab of this browser that runs it
+ */
+export async function startChat(access: BridgeAccess, takeOver = false) {
+  if (chatState.status === 'starting' || chatState.status === 'ready') {
+    return
+  }
+  const current = ++run
+  chatState.status = 'starting'
+  try {
+    const session = await callBridge<ChatSession>(access, 'session')
+    chatState.userId = session.userId
+    chatState.name = session.name
+
+    if (takeOver) {
+      tabs?.postMessage({ type: 'takeover', userId: session.userId })
+    }
+    const release = await claimTab(session.userId, takeOver)
+    if (!release) {
+      chatState.status = 'elsewhere'
+      return
+    }
+    if (current !== run) {
+      release()
+      return
+    }
+    releaseTab = release
+
+    // loaded only now, the chat library is large
+    const sdk = await import('matrix-js-sdk')
+    const key = decodeKey(session.recoveryKey)
+    const { accessToken, deviceId } = await signIn(session)
+    const matrix = sdk.createClient({
+      baseUrl: session.homeserver,
+      userId: session.userId,
+      accessToken,
+      deviceId,
+      timelineSupport: true,
+      cryptoCallbacks: {
+        getSecretStorageKey: ({ keys }) => {
+          const keyId = Object.keys(keys)[0]
+          return Promise.resolve(keyId ? [keyId, key] : null)
+        }
+      }
+    })
+    await matrix.initRustCrypto({ cryptoDatabasePrefix: `opencloud-chat:${session.userId}` })
+    await setUpEncryption(matrix, key, () =>
+      callBridge<{ password?: string }>(access, 'reset-keys')
+    )
+
+    const synced = new Promise<void>((resolve, reject) => {
+      matrix.on(sdk.ClientEvent.Sync, (state) => {
+        if (state === sdk.SyncState.Prepared) {
+          resolve()
+        } else if (state === sdk.SyncState.Error && chatState.status === 'starting') {
+          reject(new Error('The first sync with the chat server failed'))
+        }
+      })
+    })
+    matrix.on(sdk.HttpApiEvent.SessionLoggedOut, () => {
+      // signed out on the server, for example by the takeover of another tab: sign in again
+      stopChat('idle')
+      void startChat(access)
+    })
+    if (current !== run) {
+      matrix.stopClient()
+      return
+    }
+    const { shareKeysOnRequest } = await import('./history')
+    shareKeysOnRequest(matrix)
+    client = matrix
+    listeners.forEach((listener) => listener(matrix))
+    await matrix.startClient({ lazyLoadMembers: true, initialSyncLimit: 30 })
+    await synced
+    if (current === run) {
+      chatState.status = 'ready'
+      chatState.revision++
+    }
+  } catch (error) {
+    console.error('chat:', error)
+    if (current === run) {
+      stopChat('failed')
+    }
+  }
+}
+
+/** Ends the connection to the chat server. The keys of this browser stay for the next time. */
+export function stopChat(status: ChatStatus = 'idle') {
+  run++
+  client?.stopClient()
+  client?.removeAllListeners()
+  client = undefined
+  releaseTab?.()
+  releaseTab = undefined
+  chatState.status = status
+}
+
+/** For tests. */
+export function resetChatListeners() {
+  listeners = []
+}
