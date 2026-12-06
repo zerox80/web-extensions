@@ -9,14 +9,17 @@ import {
   Room
 } from 'matrix-js-sdk'
 import {
+  BRIDGE_USER,
   ChatMessage,
   Conversation,
   FILES_FIELD,
+  GENERAL_FIELD,
   MEETING_FIELD,
   Presence,
   Reaction,
   SharedFile,
   SharedMeeting,
+  SPACE_FIELD,
   Team
 } from './types'
 
@@ -110,21 +113,54 @@ function previewOf(client: MatrixClient, room: Room, isDirect: boolean, locked: 
 export interface ModelTexts {
   /** shown in the list instead of a message that cannot be read */
   locked: string
+  /** the name of the channel every team starts with */
+  general: string
 }
 
-/** Everything the user takes part in: the chats, and the teams with their channels. */
-export function listConversations(client: MatrixClient, texts: ModelTexts) {
+/** The id of the Space in OpenCloud that a room of a team belongs to. */
+function spaceIdOf(room: Room) {
+  const id = room.currentState.getStateEvents(SPACE_FIELD, '')?.getContent().id
+  return typeof id === 'string' ? id : ''
+}
+
+/**
+ * Everything the user takes part in: the chats, and the teams with their channels.
+ *
+ * @param rights whether the user may add channels, by the id of the team
+ */
+export function listConversations(
+  client: MatrixClient,
+  texts: ModelTexts,
+  rights: Record<string, boolean> = {}
+) {
   const peers = directPeers(client)
   const rooms = client
     .getVisibleRooms()
     .filter((room) => room.getMyMembership() === KnownMembership.Join)
+  const bridge = `@${BRIDGE_USER}:${client.getDomain()}`
   const teamOf = new Map<string, string>()
+  const general = new Set<string>()
   const teams: Team[] = []
   for (const room of rooms.filter((room) => room.isSpaceRoom())) {
-    teams.push({ id: room.roomId, name: room.name, channels: [] })
+    const spaceId = spaceIdOf(room)
+    // only the chat bridge makes teams
+    if (!spaceId || room.getCreator() !== bridge) {
+      continue
+    }
+    teams.push({
+      id: room.roomId,
+      name: room.name,
+      spaceId,
+      canAddChannels: Boolean(rights[room.roomId]),
+      channels: []
+    })
     for (const child of room.currentState.getStateEvents(EventType.SpaceChild)) {
-      if (Array.isArray(child.getContent().via)) {
+      const content = child.getContent()
+      if (child.getSender() === bridge && Array.isArray(content.via)) {
         teamOf.set(child.getStateKey() ?? '', room.roomId)
+        if (content[GENERAL_FIELD]) {
+          general.add(child.getStateKey() ?? '')
+        }
       }
     }
   }
@@ -132,6 +168,10 @@ export function listConversations(client: MatrixClient, texts: ModelTexts) {
   const chats: Conversation[] = []
   for (const room of rooms.filter((room) => !room.isSpaceRoom())) {
     const teamId = teamOf.get(room.roomId)
+    // a channel whose team has not arrived yet, or is not the user's anymore
+    if (!teamId && spaceIdOf(room)) {
+      continue
+    }
     const isPair =
       room.getInvitedAndJoinedMemberCount() <= 2 &&
       !room.currentState.getStateEvents(EventType.RoomName, '')
@@ -145,10 +185,11 @@ export function listConversations(client: MatrixClient, texts: ModelTexts) {
     const conversation: Conversation = {
       id: room.roomId,
       kind: teamId ? 'channel' : isDirect ? 'direct' : 'group',
-      name: room.name,
+      name: general.has(room.roomId) ? texts.general : room.name,
       peerId: isDirect ? peerId : undefined,
       teamId,
-      memberCount: room.getInvitedAndJoinedMemberCount(),
+      // the chat bridge is in every channel and is nobody
+      memberCount: room.getInvitedAndJoinedMemberCount() - (teamId ? 1 : 0),
       encrypted: room.hasEncryptionStateEvent(),
       unread: room.getUnreadNotificationCount(NotificationCountType.Total),
       mentions: room.getUnreadNotificationCount(NotificationCountType.Highlight),
@@ -165,7 +206,10 @@ export function listConversations(client: MatrixClient, texts: ModelTexts) {
   }
   chats.sort((a, b) => b.lastActivity - a.lastActivity)
   teams.sort((a, b) => a.name.localeCompare(b.name))
-  teams.forEach((team) => team.channels.sort((a, b) => a.name.localeCompare(b.name)))
+  const rank = (channel: Conversation) => (general.has(channel.id) ? 0 : 1)
+  teams.forEach((team) =>
+    team.channels.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name))
+  )
   return { chats, teams }
 }
 

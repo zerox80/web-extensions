@@ -26,6 +26,8 @@ export interface StoreTexts extends ModelTexts {
 export const chatData = reactive({
   chats: [] as Conversation[],
   teams: [] as Team[],
+  /** whether the user may add channels, by the id of the team; the chat bridge tells, see teams.ts */
+  rights: {} as Record<string, boolean>,
   /** the chat that is open */
   activeId: '',
   messages: [] as ChatMessage[],
@@ -37,7 +39,7 @@ export const chatData = reactive({
   typing: [] as string[]
 })
 
-let texts: StoreTexts = { locked: '', notice: (_, name) => name }
+let texts: StoreTexts = { locked: '', general: '', notice: (_, name) => name }
 let timer: ReturnType<typeof setTimeout> | undefined
 
 // for requests whose failure changes nothing for the user
@@ -76,6 +78,12 @@ function acceptInvitations(client: MatrixClient) {
   }
 }
 
+// Who joins and leaves is told in group chats. In a channel that is everybody in the team, which
+// follows the members of the Space.
+function hasNotices(id: string) {
+  return findConversation(id)?.kind === 'group'
+}
+
 function refresh() {
   timer = undefined
   const client = chatClient()
@@ -83,7 +91,7 @@ function refresh() {
     return
   }
   acceptInvitations(client)
-  const { chats, teams } = listConversations(client, texts)
+  const { chats, teams } = listConversations(client, texts, chatData.rights)
   chatData.chats = chats
   chatData.teams = teams
 
@@ -93,12 +101,7 @@ function refresh() {
     chatData.typing = []
     return
   }
-  chatData.messages = listMessages(
-    client,
-    room,
-    texts.notice,
-    findConversation(room.roomId)?.kind !== 'direct'
-  )
+  chatData.messages = listMessages(client, room, texts.notice, hasNotices(room.roomId))
   chatData.hasOlder = Boolean(room.getLiveTimeline().getPaginationToken(Direction.Backward))
   chatData.typing = room.currentState
     .getMembers()
@@ -109,6 +112,12 @@ function refresh() {
 // Many things change at once while the chats load, so they are put on screen together.
 function scheduleRefresh() {
   timer ??= setTimeout(refresh, 40)
+}
+
+/** Says what the user may do in their teams. */
+export function setTeamRights(rights: Record<string, boolean>) {
+  chatData.rights = rights
+  scheduleRefresh()
 }
 
 onChatClient((client: MatrixClient) => {
@@ -150,7 +159,7 @@ export function openConversation(id: string) {
   if (client && room) {
     // the line "New messages" goes above the first message after the one read last
     const readUpTo = room.getEventReadUpTo(client.getUserId() ?? '')
-    const shown = listMessages(client, room, texts.notice)
+    const shown = listMessages(client, room, texts.notice, hasNotices(id))
     const index = shown.findIndex((message) => message.id === readUpTo)
     const next = index >= 0 ? shown.slice(index + 1).find((message) => !message.mine) : undefined
     chatData.newFrom = room.getUnreadNotificationCount() > 0 ? (next?.id ?? '') : ''

@@ -39,6 +39,7 @@
         :active-id="chatData.activeId"
         @select="open"
         @new-chat="showNewChat = true"
+        @add-channel="channelTeam = $event"
       />
       <div
         class="ext:min-w-0 ext:flex-1 ext:md:py-2 ext:md:pr-2"
@@ -48,7 +49,7 @@
           v-if="active"
           :conversation="active"
           :messages="chatData.messages"
-          :team-name="teamName"
+          :team="team"
           :new-from="chatData.newFrom"
           :has-older="chatData.hasOlder"
           :is-loading-older="chatData.isLoadingOlder"
@@ -71,6 +72,12 @@
         </div>
       </div>
       <new-chat-modal v-if="showNewChat" @close="showNewChat = false" @started="started" />
+      <new-channel-modal
+        v-if="channelTeam"
+        :team="channelTeam"
+        @close="channelTeam = undefined"
+        @added="started"
+      />
     </template>
   </div>
 </template>
@@ -83,8 +90,11 @@ import { chatState, startChat } from '../chat/client'
 import { chatData, findConversation, openConversation, setStoreTexts } from '../chat/store'
 import ConversationList from '../components/ConversationList.vue'
 import ConversationView from '../components/ConversationView.vue'
+import { Team } from '../chat/types'
+import NewChannelModal from '../components/NewChannelModal.vue'
 import NewChatModal from '../components/NewChatModal.vue'
 import { useChatAccess } from '../composables/useChatAccess'
+import { useTeams } from '../composables/useTeams'
 
 const { conversationId = '' } = defineProps<{
   /** the chat in the address of the page */
@@ -98,9 +108,13 @@ const showNewChat = ref(false)
 // On a small screen the list and the open chat take turns. The one that is out of sight must not
 // carry ext:flex as well: styles of other apps can make that class win over the hiding one.
 const onlyWide = 'ext:max-md:hidden ext:md:flex'
+/** the team that gets a new channel */
+const channelTeam = ref<Team>()
+useTeams()
 
 setStoreTexts({
   locked: $gettext('Encrypted message'),
+  general: $gettext('General'),
   notice: (change, name) =>
     change === 'joined' ? $gettext('%{name} joined', { name }) : $gettext('%{name} left', { name })
 })
@@ -109,9 +123,7 @@ setStoreTexts({
 const active = computed(() =>
   chatData.activeId && chatState.revision >= 0 ? findConversation(chatData.activeId) : undefined
 )
-const teamName = computed(
-  () => chatData.teams.find((team) => team.id === active.value?.teamId)?.name ?? ''
-)
+const team = computed(() => chatData.teams.find(({ id }) => id === active.value?.teamId))
 
 function start(takeOver = false) {
   void startChat(access, takeOver)
@@ -123,6 +135,7 @@ function open(id: string) {
 
 function started(id: string) {
   showNewChat.value = false
+  channelTeam.value = undefined
   open(id)
 }
 
@@ -137,6 +150,13 @@ watch(
   },
   { immediate: true }
 )
+
+// A chat can go away while it is open: the channel of a team whose Space the user has left.
+watch(active, (now, before) => {
+  if (before && !now && before.id === conversationId) {
+    open('')
+  }
+})
 
 onMounted(start)
 </script>

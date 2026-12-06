@@ -42,6 +42,18 @@
         </p>
       </div>
       <oc-button
+        v-if="team"
+        type="router-link"
+        :to="folderOf(team.spaceId)"
+        appearance="outline"
+        size="small"
+        :aria-label="$gettext('Open the folder of %{team}', { team: team.name })"
+        data-testid="chat-open-folder"
+      >
+        <oc-icon name="folder-open" fill-type="line" size="small" />
+        <span class="ext:max-sm:hidden" v-text="$gettext('Folder')" />
+      </oc-button>
+      <oc-button
         v-if="meetings.isAvailable"
         appearance="outline"
         size="small"
@@ -94,7 +106,8 @@ import { computed, ref, unref, watch } from 'vue'
 import { useGettext } from 'vue3-gettext'
 import { chatState } from '../chat/client'
 import { loadOlder, markRead, resend, sendMessage, sendTyping, toggleReaction } from '../chat/store'
-import { ChatMessage, Conversation, MEETING_FIELD } from '../chat/types'
+import { folderOf } from '../chat/teams'
+import { ChatMessage, Conversation, MEETING_FIELD, Team } from '../chat/types'
 import { useMeetings } from '../composables/useMeetings'
 import ChatAvatar from './ChatAvatar.vue'
 import MessageComposer from './MessageComposer.vue'
@@ -103,7 +116,7 @@ import MessageList from './MessageList.vue'
 const {
   conversation,
   messages,
-  teamName = '',
+  team = undefined,
   newFrom = '',
   hasOlder = false,
   isLoadingOlder = false,
@@ -111,8 +124,8 @@ const {
 } = defineProps<{
   conversation: Conversation
   messages: ChatMessage[]
-  /** channels: the name of their team */
-  teamName?: string
+  /** channels: their team */
+  team?: Team
   newFrom?: string
   hasOlder?: boolean
   isLoadingOlder?: boolean
@@ -137,9 +150,7 @@ const subtitle = computed(() => {
     }
     return conversation.presence === 'away' ? $gettext('Away') : $gettext('Offline')
   }
-  return conversation.kind === 'channel' && teamName
-    ? `${teamName} · ${unref(people)}`
-    : unref(people)
+  return team ? `${team.name} · ${unref(people)}` : unref(people)
 })
 const intro = computed(() => {
   if (conversation.kind === 'direct') {
@@ -171,7 +182,9 @@ async function startMeeting() {
   const title =
     conversation.kind === 'direct'
       ? $gettext('%{me} and %{name}', { me: chatState.name, name: conversation.name })
-      : conversation.name
+      : team
+        ? `${team.name} – ${conversation.name}`
+        : conversation.name
   try {
     const meeting = await meetings.start(title)
     await sendMessage({

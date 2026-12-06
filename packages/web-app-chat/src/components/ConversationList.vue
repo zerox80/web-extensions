@@ -61,29 +61,61 @@
         "
       />
 
-      <template v-if="shownTeams.length">
+      <template v-if="shownTeams.length || filter === 'all'">
         <h2 :class="sectionClass" v-text="$gettext('Teams')" />
-        <div v-for="team in shownTeams" :key="team.id">
-          <button
-            type="button"
-            class="ext:mt-0.5 ext:flex ext:min-h-10 ext:w-full ext:cursor-pointer ext:items-center ext:gap-2 ext:rounded-xl ext:py-1.5 ext:pr-2 ext:pl-0.5 ext:text-left ext:font-semibold ext:hover:bg-role-surface-container-highest"
-            :aria-expanded="!collapsed.has(team.id)"
-            @click="toggle(team.id)"
+        <p
+          v-if="!teams.length"
+          class="ext:px-2 ext:py-3 ext:text-sm ext:text-role-on-surface-variant"
+          data-testid="chat-no-teams"
+          v-text="$gettext('Every Space you are a member of shows up here as a team.')"
+        />
+        <div v-for="team in shownTeams" :key="team.id" :data-testid="`chat-team-${team.name}`">
+          <div
+            class="ext:mt-0.5 ext:flex ext:items-center ext:rounded-xl ext:pr-1 ext:hover:bg-role-surface-container-highest"
           >
-            <oc-icon
-              name="arrow-down-s"
-              fill-type="line"
-              size="small"
-              class="ext:text-role-on-surface-variant ext:transition-transform"
-              :class="{ 'ext:-rotate-90': collapsed.has(team.id) }"
-            />
-            <span
-              class="ext:grid ext:size-7 ext:flex-none ext:place-items-center ext:rounded-lg ext:bg-role-secondary-container ext:text-xs ext:font-bold ext:text-role-on-secondary-container"
-              aria-hidden="true"
-              v-text="initials(team.name)"
-            />
-            <span class="ext:truncate" v-text="team.name" />
-          </button>
+            <button
+              type="button"
+              class="ext:flex ext:min-h-10 ext:min-w-0 ext:flex-1 ext:cursor-pointer ext:items-center ext:gap-2 ext:py-1.5 ext:pl-0.5 ext:text-left ext:font-semibold"
+              :aria-expanded="!collapsed.has(team.id)"
+              @click="toggle(team.id)"
+            >
+              <oc-icon
+                name="arrow-down-s"
+                fill-type="line"
+                size="small"
+                class="ext:text-role-on-surface-variant ext:transition-transform"
+                :class="{ 'ext:-rotate-90': collapsed.has(team.id) }"
+              />
+              <span
+                class="ext:grid ext:size-7 ext:flex-none ext:place-items-center ext:rounded-lg ext:bg-role-secondary-container ext:text-xs ext:font-bold ext:text-role-on-secondary-container"
+                aria-hidden="true"
+                v-text="initials(team.name)"
+              />
+              <span class="ext:truncate" v-text="team.name" />
+            </button>
+            <oc-button
+              v-oc-tooltip="$gettext('Open the folder of the team')"
+              type="router-link"
+              :to="folderOf(team.spaceId)"
+              appearance="raw"
+              class="ext:p-1.5 ext:text-role-on-surface-variant"
+              :aria-label="$gettext('Open the folder of %{team}', { team: team.name })"
+              data-testid="chat-team-folder"
+            >
+              <oc-icon name="folder-open" fill-type="line" size="small" />
+            </oc-button>
+            <oc-button
+              v-if="team.canAddChannels"
+              v-oc-tooltip="$gettext('Add a channel')"
+              appearance="raw"
+              class="ext:p-1.5 ext:text-role-on-surface-variant"
+              :aria-label="$gettext('Add a channel to %{team}', { team: team.name })"
+              data-testid="chat-team-add-channel"
+              @click="emit('addChannel', team)"
+            >
+              <oc-icon name="add" fill-type="line" size="small" />
+            </oc-button>
+          </div>
           <ul
             v-show="!collapsed.has(team.id)"
             class="ext:m-0 ext:mb-1 ext:ml-4 ext:list-none ext:border-l ext:border-role-outline-variant ext:p-0 ext:pl-2.5"
@@ -105,6 +137,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { useGettext } from 'vue3-gettext'
+import { folderOf } from '../chat/teams'
 import { Conversation, Team } from '../chat/types'
 import ConversationRow from './ConversationRow.vue'
 
@@ -122,6 +155,7 @@ const {
 const emit = defineEmits<{
   (e: 'select', id: string): void
   (e: 'newChat'): void
+  (e: 'addChannel', team: Team): void
 }>()
 
 const { $gettext } = useGettext()

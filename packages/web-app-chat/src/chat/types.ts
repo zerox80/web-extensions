@@ -20,11 +20,26 @@ export interface Conversation {
   presence?: Presence
 }
 
+/**
+ * A team is a Space of OpenCloud: the members of the Space are in the team, and the Space is its
+ * folder. The chat bridge keeps the teams, see chat/teams.ts.
+ */
 export interface Team {
   id: string
   name: string
+  /** the id of the Space in OpenCloud */
+  spaceId: string
+  /** who can edit the Space can add channels */
+  canAddChannels: boolean
   channels: Conversation[]
 }
+
+/** The account of the chat bridge on the chat server, which the teams belong to. */
+export const BRIDGE_USER = 'opencloud-chat'
+/** Marks the rooms of a team on the chat server, with the id of the Space. */
+export const SPACE_FIELD = 'eu.opencloud.chat.space'
+/** Marks the channel every team starts with. */
+export const GENERAL_FIELD = 'eu.opencloud.chat.general'
 
 export interface Reaction {
   key: string
