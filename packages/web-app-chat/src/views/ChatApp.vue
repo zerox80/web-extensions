@@ -33,7 +33,7 @@
 
     <template v-else>
       <conversation-list
-        :class="{ 'ext:max-md:hidden': Boolean(active) }"
+        :class="active ? onlyWide : 'ext:flex'"
         :chats="chatData.chats"
         :teams="chatData.teams"
         :active-id="chatData.activeId"
@@ -41,8 +41,8 @@
         @new-chat="showNewChat = true"
       />
       <div
-        class="ext:flex ext:min-w-0 ext:flex-1 ext:md:py-2 ext:md:pr-2"
-        :class="{ 'ext:max-md:hidden': !active }"
+        class="ext:min-w-0 ext:flex-1 ext:md:py-2 ext:md:pr-2"
+        :class="active ? 'ext:flex' : onlyWide"
       >
         <conversation-view
           v-if="active"
@@ -95,6 +95,9 @@ const { $gettext } = useGettext()
 const router = useRouter()
 const access = useChatAccess()
 const showNewChat = ref(false)
+// On a small screen the list and the open chat take turns. The one that is out of sight must not
+// carry ext:flex as well: styles of other apps can make that class win over the hiding one.
+const onlyWide = 'ext:max-md:hidden ext:md:flex'
 
 setStoreTexts({
   locked: $gettext('Encrypted message'),

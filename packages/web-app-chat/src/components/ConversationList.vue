@@ -1,6 +1,7 @@
 <template>
+  <!-- whether it is shown is up to the view: it gives ext:flex or the classes that hide it -->
   <aside
-    class="ext:flex ext:min-h-0 ext:flex-none ext:flex-col ext:max-md:w-full ext:md:w-76"
+    class="ext:min-h-0 ext:flex-none ext:flex-col ext:max-md:w-full ext:md:w-76"
     :aria-label="$gettext('Conversations')"
   >
     <div class="ext:px-3 ext:pt-3.5 ext:pb-1.5">
