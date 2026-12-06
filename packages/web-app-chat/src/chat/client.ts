@@ -1,4 +1,5 @@
 import type { MatrixClient } from 'matrix-js-sdk'
+import type { CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend'
 import { reactive } from 'vue'
 import { BridgeAccess, callBridge, ChatSession } from './bridge'
 import { decodeKey, setUpEncryption } from './encryption'
@@ -145,6 +146,10 @@ export async function startChat(access: BridgeAccess, takeOver = false) {
       }
     })
     await matrix.initRustCrypto({ cryptoDatabasePrefix: `opencloud-chat:${session.userId}` })
+    // The chat server tells about new browsers of other people only since the last sync, and this
+    // app starts without one each time. So the browsers of everybody known are looked up again:
+    // one that somebody started while this browser was closed gets the keys of new messages too.
+    await (matrix.getCrypto() as CryptoBackend | undefined)?.markAllTrackedUsersAsDirty()
     await setUpEncryption(matrix, key, () =>
       callBridge<{ password?: string }>(access, 'reset-keys')
     )
