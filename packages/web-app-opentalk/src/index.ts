@@ -47,7 +47,7 @@ export default defineWebApplication({
         name: $gettext('Meetings'),
         id: appId,
         icon: 'video-chat',
-        color: '#5B5FC7'
+        color: '#0E9384'
       },
       routes,
       translations,

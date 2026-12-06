@@ -44,7 +44,7 @@ export function useExtensions() {
       type: 'appMenuItem',
       label: () => $gettext('Meetings'),
       icon: 'video-chat',
-      color: '#5B5FC7',
+      color: '#0E9384',
       path: '/opentalk',
       priority: 30
     } satisfies AppMenuItemExtension,
