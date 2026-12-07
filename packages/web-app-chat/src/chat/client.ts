@@ -146,13 +146,19 @@ export async function startChat(access: BridgeAccess, takeOver = false) {
       }
     })
     await matrix.initRustCrypto({ cryptoDatabasePrefix: `opencloud-chat:${session.userId}` })
-    // The chat server tells about new browsers of other people only since the last sync, and this
-    // app starts without one each time. So the browsers of everybody known are looked up again:
-    // one that somebody started while this browser was closed gets the keys of new messages too.
-    await (matrix.getCrypto() as CryptoBackend | undefined)?.markAllTrackedUsersAsDirty()
+    // A new browser has to ask the chat server for the keys of its user first. The encryption
+    // library sends such questions after a sync, which comes later, and until then every step of
+    // the setup would wait a second for the answer. So it is told to send them now.
+    ;(matrix.getCrypto() as CryptoBackend | undefined)?.onSyncCompleted({})
     await setUpEncryption(matrix, key, () =>
       callBridge<{ password?: string }>(access, 'reset-keys')
     )
+    // The chat server tells about new browsers of other people only since the last sync, and this
+    // app starts without one each time. So the browsers of everybody known are looked up again:
+    // one that somebody started while this browser was closed gets the keys of new messages too.
+    // Only now, right before the sync that sends the question: while it is open, every look at the
+    // keys of the user waits a second for the answer, and the steps above look several times.
+    await (matrix.getCrypto() as CryptoBackend | undefined)?.markAllTrackedUsersAsDirty()
 
     const synced = new Promise<void>((resolve, reject) => {
       matrix.on(sdk.ClientEvent.Sync, (state) => {
