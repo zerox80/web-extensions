@@ -43,6 +43,9 @@ export function useMeetings() {
           is_time_independent: true,
           is_adhoc: true,
           waiting_room: false,
+          // The people of the chat join with the link, without an invitation. OpenTalk treats them
+          // like guests, who would otherwise have to ask whoever started the meeting to let them in.
+          guest_access: 'direct_access',
           has_shared_folder: false
         })
       })
