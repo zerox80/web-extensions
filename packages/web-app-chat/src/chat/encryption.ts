@@ -23,13 +23,6 @@ export async function setUpEncryption(
   if (!crypto) {
     throw new Error('encryption is not available')
   }
-  // A browser that was set up before holds the keys of the account and of the backup already.
-  // Then nothing is left to set up, and asking the chat server about every part of it again would
-  // take dozens of requests each time the chat is opened.
-  if (await isSetUp(crypto)) {
-    await startKeyMailbox(crypto)
-    return
-  }
   const storage = client.secretStorage
   // Uploads the new keys of the account. When the account has other keys already, the Matrix
   // server wants its password to replace them. That happens only when the existing keys cannot
@@ -90,21 +83,46 @@ export async function setUpEncryption(
 type Crypto = NonNullable<ReturnType<MatrixClient['getCrypto']>>
 
 /**
- * Whether this browser holds the keys of the account and of the backup, and the backup on the chat
- * server is the one these keys belong to. Looks at what the browser has stored; only the backup
- * is asked for at the server.
+ * Whether this browser was set up before: it holds the keys of the account and of the backup.
+ * Looks only at what the browser has stored, so it costs no request. Such a browser can read the
+ * chats at once, and what is left to do for it can wait until they are shown, see
+ * {@link refreshEncryption}.
  */
-async function isSetUp(crypto: Crypto) {
+export async function hasKeys(client: MatrixClient) {
+  const crypto = client.getCrypto()
   try {
     // the key of the backup first: a new browser has none, and is told so at once
-    if (!(await crypto.getSessionBackupPrivateKey()) || !(await crypto.getCrossSigningKeyId())) {
-      return false
-    }
-    const backup = await crypto.checkKeyBackupAndEnable()
-    return !!backup?.trustInfo.matchesDecryptionKey
+    return (
+      !!crypto &&
+      !!(await crypto.getSessionBackupPrivateKey()) &&
+      !!(await crypto.getCrossSigningKeyId())
+    )
   } catch {
     return false
   }
+}
+
+/**
+ * What a browser that was set up before still has to do when the chat is opened: see that the
+ * backup on the chat server is the one its key belongs to, and look after the key mailbox. When
+ * the backup is another one, for example because the keys of the account were replaced in another
+ * browser, the whole setup runs again.
+ */
+export async function refreshEncryption(
+  client: MatrixClient,
+  key: Uint8Array<ArrayBuffer>,
+  allowNewKeys: () => Promise<{ password?: string }>
+) {
+  const crypto = client.getCrypto()
+  if (!crypto) {
+    return
+  }
+  const backup = await crypto.checkKeyBackupAndEnable()
+  if (!backup?.trustInfo.matchesDecryptionKey) {
+    await setUpEncryption(client, key, allowNewKeys)
+    return
+  }
+  await startKeyMailbox(crypto)
 }
 
 /**

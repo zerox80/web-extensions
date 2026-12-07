@@ -2,7 +2,7 @@ import type { MatrixClient } from 'matrix-js-sdk'
 import type { CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend'
 import { reactive } from 'vue'
 import { BridgeAccess, callBridge, ChatSession } from './bridge'
-import { decodeKey, setUpEncryption } from './encryption'
+import { decodeKey, hasKeys, refreshEncryption, setUpEncryption } from './encryption'
 
 /**
  * - `starting`: signing in and loading the chats
@@ -146,19 +146,24 @@ export async function startChat(access: BridgeAccess, takeOver = false) {
       }
     })
     await matrix.initRustCrypto({ cryptoDatabasePrefix: `opencloud-chat:${session.userId}` })
-    // A new browser has to ask the chat server for the keys of its user first. The encryption
-    // library sends such questions after a sync, which comes later, and until then every step of
-    // the setup would wait a second for the answer. So it is told to send them now.
-    ;(matrix.getCrypto() as CryptoBackend | undefined)?.onSyncCompleted({})
-    await setUpEncryption(matrix, key, () =>
-      callBridge<{ password?: string }>(access, 'reset-keys')
-    )
+    const crypto = matrix.getCrypto() as CryptoBackend | undefined
+    const allowNewKeys = () => callBridge<{ password?: string }>(access, 'reset-keys')
+    // A browser that was set up before can read the chats at once. A new one has to get the keys
+    // of the account first, or it would show the older messages as "cannot be shown yet".
+    const known = await hasKeys(matrix)
+    if (!known) {
+      // A new browser has to ask the chat server for the keys of its user. The encryption library
+      // sends such questions after a sync, which comes later, and until then every step of the
+      // setup would wait a second for the answer. So it is told to send them now.
+      crypto?.onSyncCompleted({})
+      await setUpEncryption(matrix, key, allowNewKeys)
+    }
     // The chat server tells about new browsers of other people only since the last sync, and this
     // app starts without one each time. So the browsers of everybody known are looked up again:
     // one that somebody started while this browser was closed gets the keys of new messages too.
     // Only now, right before the sync that sends the question: while it is open, every look at the
     // keys of the user waits a second for the answer, and the steps above look several times.
-    await (matrix.getCrypto() as CryptoBackend | undefined)?.markAllTrackedUsersAsDirty()
+    await crypto?.markAllTrackedUsersAsDirty()
 
     const synced = new Promise<void>((resolve, reject) => {
       matrix.on(sdk.ClientEvent.Sync, (state) => {
@@ -183,6 +188,13 @@ export async function startChat(access: BridgeAccess, takeOver = false) {
     client = matrix
     listeners.forEach((listener) => listener(matrix))
     await matrix.startClient({ lazyLoadMembers: true, initialSyncLimit: 30 })
+    if (known) {
+      // The rest of the setup takes a dozen requests and changes nothing in what this browser can
+      // read, so it runs next to the first sync and the chats do not wait for it.
+      refreshEncryption(matrix, key, allowNewKeys).catch((error) =>
+        console.error('chat: encryption', error)
+      )
+    }
     await synced
     if (current === run) {
       chatState.status = 'ready'
