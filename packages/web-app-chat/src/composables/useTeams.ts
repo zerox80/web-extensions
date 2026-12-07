@@ -1,4 +1,5 @@
-import { onBeforeUnmount, onMounted } from 'vue'
+import { onBeforeUnmount, onMounted, watch } from 'vue'
+import { chatState } from '../chat/client'
 import { syncTeams } from '../chat/teams'
 import { useChatAccess } from './useChatAccess'
 
@@ -17,17 +18,30 @@ export function useTeams() {
   }
 
   function syncWhenVisible() {
-    if (document.visibilityState === 'visible') {
+    if (document.visibilityState === 'visible' && chatState.status === 'ready') {
       sync()
     }
   }
 
+  let stopWatching: (() => void) | undefined
+
   onMounted(() => {
-    sync()
+    // Not before the chats are shown: what the chat bridge does for the teams keeps the chat
+    // server busy, and on a slow server that held up the sign-in running at the same time.
+    stopWatching = watch(
+      () => chatState.status,
+      (status) => {
+        if (status === 'ready') {
+          sync()
+        }
+      },
+      { immediate: true }
+    )
     timer = setInterval(syncWhenVisible, every)
     document.addEventListener('visibilitychange', syncWhenVisible)
   })
   onBeforeUnmount(() => {
+    stopWatching?.()
     clearInterval(timer)
     document.removeEventListener('visibilitychange', syncWhenVisible)
   })

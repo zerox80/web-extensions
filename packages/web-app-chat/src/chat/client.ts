@@ -110,6 +110,10 @@ export async function startChat(access: BridgeAccess, takeOver = false) {
   const current = ++run
   chatState.status = 'starting'
   try {
+    // loaded while the chat bridge answers: the chat library is large
+    const library = import('matrix-js-sdk')
+    // a failure is reported below, where the library is needed
+    library.catch(() => {})
     const session = await callBridge<ChatSession>(access, 'session')
     chatState.userId = session.userId
     chatState.name = session.name
@@ -128,8 +132,7 @@ export async function startChat(access: BridgeAccess, takeOver = false) {
     }
     releaseTab = release
 
-    // loaded only now, the chat library is large
-    const sdk = await import('matrix-js-sdk')
+    const sdk = await library
     const key = decodeKey(session.recoveryKey)
     const { accessToken, deviceId } = await signIn(session)
     const matrix = sdk.createClient({
