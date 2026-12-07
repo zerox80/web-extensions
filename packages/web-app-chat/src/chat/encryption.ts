@@ -2,7 +2,7 @@ import type { MatrixClient, MatrixError } from 'matrix-js-sdk'
 import type { UIAuthCallback } from 'matrix-js-sdk/lib/interactive-auth'
 
 /**
- * Sets up end-to-end encryption in this browser without asking the user anything.
+ * Sets up the encryption of Matrix in this browser without asking the user anything.
  *
  * Matrix protects the keys of a user with a "recovery key" that the user normally has to keep and
  * type into every new browser. Here that key comes from the chat bridge, the same one for every

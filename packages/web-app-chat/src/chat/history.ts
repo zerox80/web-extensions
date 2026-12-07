@@ -13,7 +13,7 @@ import type { IMegolmSessionData } from 'matrix-js-sdk/lib/@types/crypto'
  * Lets people read encrypted messages that were sent before their browser had keys: when somebody
  * is written to before they ever opened the chat, or is added to a group later.
  *
- * End-to-end encryption gives the key of a message only to the devices that exist when it is sent.
+ * The encryption of Matrix gives the key of a message only to the devices that exist when it is sent.
  * So a browser that cannot read a message asks the other members of that chat for its key, and
  * any of them hands it over, encrypted for that browser. Nobody has to do anything; until the
  * answer arrives, the message shows as "cannot be shown yet".

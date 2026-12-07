@@ -296,7 +296,7 @@ async function rememberDirectChat(client: MatrixClient, userId: string, roomId: 
   await client.setAccountData(EventType.Direct, direct)
 }
 
-/** Opens the chat with one person, or starts it. Chats between people are end-to-end encrypted. */
+/** Opens the chat with one person, or starts it. Chats between people are encrypted. */
 export async function startDirectChat(user: ChatUser) {
   const client = chatClient()
   if (!client) {

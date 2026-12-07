@@ -37,7 +37,7 @@
           <template v-if="conversation.encrypted">
             <span aria-hidden="true">·</span>
             <oc-icon name="lock" fill-type="line" size="xsmall" />
-            <span class="ext:max-sm:hidden" v-text="$gettext('End-to-end encrypted')" />
+            <span class="ext:max-sm:hidden" v-text="$gettext('Encrypted')" />
           </template>
         </p>
       </div>
@@ -200,10 +200,10 @@ const subtitle = computed(() => {
 })
 const intro = computed(() => {
   if (conversation.kind === 'direct') {
-    return $gettext('This is the start of your chat. Only the two of you can read it.')
+    return $gettext('This is the start of your chat. It is between the two of you and encrypted.')
   }
   if (conversation.kind === 'group') {
-    return $gettext('This is the start of the group chat. Only its members can read it.')
+    return $gettext('This is the start of the group chat. It is between its members and encrypted.')
   }
   return $gettext('This is the start of the channel. Everybody in the team can read it.')
 })
